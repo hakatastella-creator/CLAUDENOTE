@@ -9,8 +9,9 @@
 - 人数が多いとき(5人以上)は、職種ごとの色のラベルで並べる
 - --absent 院長 で、診療日なのに院長がいない日に「院長不在」と目立つ印を付ける
 - 休診日(全員休み)はグレー
-- --print で 10×8インチ(横)の印刷用に、紙いっぱいのレイアウトで PNG(300dpi) と PDF を作る。
-  名前の文字はマスに収まる範囲でできるだけ大きくし(最小 10pt)、実際の pt を表示する
+- --print で印刷用の PNG と PDF を作る。サイズは --size(mm、既定 254x203 = 10×8インチ)、
+  --paper a4 なら A4縦の紙の中央に置いた PDF にする。
+  名前の文字はマスに収まる範囲でできるだけ大きくし、実際の pt を表示する(--min-pt 未満なら止める)
 - 画像は Playwright(Chromium)で描く。フォントは Google Fonts の Zen Maru Gothic
 """
 import argparse
@@ -27,33 +28,34 @@ from make_calendar import read_csv, holidays_around
 COLORS = ["#2f6f8f", "#d97a6c", "#3f8a6b", "#8a6bb8", "#c79a2e"]
 SECTION_COLORS = {"歯科医": "#2f6f8f", "衛生士": "#3f8a6b", "助手": "#d97a6c"}
 ABSENT_COLOR = "#e0663f"
-# 印刷用(10×8インチ横)。1インチ = 150px で組み、2倍で書き出して 300dpi にする
-PRINT_W, PRINT_H, PRINT_PX_PER_IN = 1500, 1200, 150
+# 印刷用。幅 1500px の画面で組み、PDF では指定の mm に縮小する(高さは縦横比から決める)
+PRINT_W = 1500
 PRINT_CSS = """
 :root{--fs:30px}
-body{width:1500px;height:1200px;min-height:0;overflow:hidden}
-.wrap{padding:34px 36px 26px;min-height:0;height:1200px}
+body{width:1500px;height:var(--h);min-height:0;overflow:hidden}
+.wrap{padding:24px 28px 18px;min-height:0;height:var(--h)}
 .top{display:flex;align-items:baseline;gap:22px}
 .clinic{font-size:24px}
-h1{font-size:52px;margin-top:0;line-height:1}
-.cal{flex:1;display:flex;flex-direction:column;margin-top:16px;padding:14px 14px 14px;border-radius:22px}
-.head div{font-size:24px;padding-bottom:8px}
+h1{font-size:44px;margin-top:0;line-height:1}
+.cal{flex:1;display:flex;flex-direction:column;margin-top:10px;padding:10px 10px 10px;border-radius:20px}
+.head div{font-size:22px;padding-bottom:4px}
 .head,.grid{gap:8px;grid-template-columns:repeat(7,minmax(0,1fr))}
 .grid{flex:1;min-height:0;grid-auto-rows:minmax(0,1fr)}
 .cal{min-height:0}
 .c{height:auto;min-height:0;border-radius:14px;justify-content:center}
-.c.work{flex-direction:row;flex-wrap:wrap;align-content:flex-start;justify-content:flex-start;padding:8px 6px 6px;gap:2px 6px}
-.c.work .num{font-size:calc(var(--fs) * 1.25);margin:0 0 2px 6px}
+.c.work{flex-direction:row;flex-wrap:wrap;align-content:flex-start;justify-content:flex-start;padding:5px 5px 4px;gap:1px 6px}
+.c.work .num{font-size:calc(var(--fs) * 1.15);margin:0 0 1px 5px}
 .c.work .absent{font-size:calc(var(--fs) * .78);align-self:center;padding:1px 8px}
 .num{font-size:44px}
 .off{font-size:26px}
-.line{width:100%;font-size:var(--fs);line-height:1.3;padding:0 4px;gap:7px}
+.line{width:100%;font-size:var(--fs);line-height:1.22;padding:0 3px;gap:6px}
 .line i{width:8px}
 .line small{font-size:calc(var(--fs) * .68)}
-.legend{margin-top:12px;font-size:24px;gap:30px}
+.foot{display:flex;justify-content:center;align-items:center;gap:40px;margin-top:10px}
+.legend{margin-top:0;font-size:24px;gap:26px}
 .legend .absent{font-size:22px}
 .sw{width:28px;height:28px}
-.notes{margin-top:0;padding-top:6px;font-size:22px;line-height:1.4}
+.notes{margin-top:0;padding-top:0;font-size:22px;line-height:1.4}
 """
 
 # 人数が多いカレンダー用のパステル配色
@@ -87,7 +89,8 @@ def build_days(year, month, ndays, sections, names, absent=None):
     return days
 
 
-def render_html(year, month, ndays, days, names, title, lead, note, sections, absent=None, print_mode=False):
+def render_html(year, month, ndays, days, names, title, lead, note, sections, absent=None, print_mode=None):
+    """print_mode: None か {"w_mm", "h_mm", "paper"}"""
     by_section = len(names) >= 5
     if by_section:
         sec_of = {n: s for s, ps in sections for n, _ in ps}
@@ -148,6 +151,10 @@ def render_html(year, month, ndays, days, names, title, lead, note, sections, ab
     while len(cells) % 7:
         cells.append('<div class="c empty"></div>')
     rows = len(cells) // 7
+    # 印刷用: その月ずっと休診の曜日(水曜など)の列は細くして、ほかの曜日を広くする
+    always_closed = [all(days[d]["closed"] for d in range(1, ndays + 1)
+                         if datetime.date(year, month, d).weekday() == i) for i in range(7)]
+    cols_css = " ".join("minmax(0,.4fr)" if c else "minmax(0,1fr)" for c in always_closed)
     head = "".join(f'<div class="{"sat" if i == 5 else "sun" if i == 6 else ""}">{w}</div>'
                    for i, w in enumerate(WD))
     if by_section:
@@ -162,6 +169,20 @@ def render_html(year, month, ndays, days, names, title, lead, note, sections, ab
 
     legend += '<span><span class="sw" style="background:#e9e6e1"></span>休診日</span>'
     main = colors[names[0]]
+    print_h, pdf_attrs = 0, ""
+    if print_mode:
+        w, h = print_mode["w_mm"], print_mode["h_mm"]
+        print_h = round(PRINT_W * h / w)
+        scale = w / 25.4 * 96 / PRINT_W                    # CSS px(96/in) に対する縮小率
+        if print_mode.get("paper") == "a4":
+            pw, ph = 210, 297
+            if w > pw or h > ph:
+                pw, ph = 297, 210                          # 横長で入らなければ A4横
+            mx, my = (pw - w) / 2, (ph - h) / 2
+        else:
+            pw, ph, mx, my = w, h, 0, 0
+        pdf_attrs = (f' data-scale="{scale:.6f}" data-pw="{pw}mm" data-ph="{ph}mm"'
+                     f' data-mx="{mx:.2f}mm" data-my="{my:.2f}mm"')
     cell_h = (255 if rows <= 5 else 215) if by_section else (118 if rows <= 5 else 100)
     page_w = 1800 if by_section else 1080
     return f"""<!doctype html><html lang="ja"><head><meta charset="utf-8">
@@ -204,14 +225,14 @@ h1 em{{font-style:normal;color:{main}}}
 .legend{{display:flex;gap:36px;justify-content:center;margin-top:34px;font-size:26px;align-items:center}}
 .sw{{display:inline-block;width:34px;height:34px;border-radius:10px;vertical-align:middle;margin-right:10px}}
 .notes{{margin-top:auto;padding-top:28px;font-size:24px;line-height:1.7;color:#555;text-align:center}}
-{PRINT_CSS if print_mode else ""}
-</style></head><body data-w="{PRINT_W if print_mode else page_w}" data-fit="{int(print_mode)}"><div class="wrap">
+{PRINT_CSS + ":root{--h:" + str(print_h) + "px} .head,.grid{grid-template-columns:" + cols_css + "}" if print_mode else ""}
+</style></head><body data-w="{PRINT_W if print_mode else page_w}" data-h="{print_h if print_mode else 1350}" data-fit="{int(bool(print_mode))}"{pdf_attrs}><div class="wrap">
 <div class="top"><div class="clinic">博多ステラ歯科</div>
 <h1>{month}月{f'の<em>{html.escape(title)}</em>' if title else ''}</h1></div>
 {f'<p class="lead">{html.escape(lead)}</p>' if lead else ''}
 <div class="cal"><div class="head">{head}</div><div class="grid">{''.join(cells)}</div></div>
-<div class="legend">{legend}</div>
-<div class="notes">{html.escape(note) if note else ''}</div>
+{f'<div class="foot"><div class="legend">{legend}</div><div class="notes">{html.escape(note) if note else ""}</div></div>'
+  if print_mode else f'<div class="legend">{legend}</div><div class="notes">{html.escape(note) if note else ""}</div>'}
 </div></body></html>"""
 
 
@@ -223,7 +244,8 @@ const { chromium } = require('playwright');
   const p = await b.newPage({ viewport: { width: 1080, height: 1350 }, deviceScaleFactor: pdf ? 2 : 1 });
   await p.goto('file://' + src);
   const fit = await p.$eval('body', e => e.dataset.fit === '1');
-  await p.setViewportSize({ width: +(await p.$eval('body', e => e.dataset.w)), height: fit ? 1200 : 1350 });
+  const dims = await p.$eval('body', e => ({ ...e.dataset }));
+  await p.setViewportSize({ width: +dims.w, height: +dims.h });
   await p.evaluate(() => document.fonts.ready);
   await p.waitForTimeout(500);
   let fs = 0;
@@ -249,9 +271,9 @@ const { chromium } = require('playwright');
              absent: e.dataset.absent === '1', text: e.innerText, over };
   }));
   await p.screenshot({ path: out, fullPage: !fit });
-  if (pdf) await p.pdf({ path: pdf, width: '10in', height: '8in', printBackground: true,
-                         pageRanges: '1', scale: 960 / 1500,   // 1500px幅 → 10インチ(96px/in)
-                         margin: { top: 0, right: 0, bottom: 0, left: 0 } });
+  if (pdf) await p.pdf({ path: pdf, width: dims.pw, height: dims.ph, printBackground: true,
+                         pageRanges: '1', scale: +dims.scale,
+                         margin: { top: dims.my, bottom: dims.my, left: dims.mx, right: dims.mx } });
   console.log(JSON.stringify({ cells, fs }));
   await b.close();
 })();
@@ -268,7 +290,11 @@ def main():
     ap.add_argument("--note", default="※予定は変更になる場合があります。")
     ap.add_argument("--absent", help="診療日にこの人がいない日に「〇〇不在」と入れる。例: 院長")
     ap.add_argument("--print", dest="print_mode", action="store_true",
-                    help="10×8インチ(横)の印刷用。PNG(300dpi)と同じ名前の .pdf も作る")
+                    help="印刷用。PNG と同じ名前の .pdf も作る")
+    ap.add_argument("--size", default="254x203.2", help="印刷したときのカレンダーの大きさ(mm)。例: 195x138")
+    ap.add_argument("--paper", choices=["fit", "a4"], default="fit",
+                    help="fit=カレンダーと同じ大きさの紙 / a4=A4の紙の中央に置く")
+    ap.add_argument("--min-pt", type=float, default=8, help="名前の文字がこれより小さくなるなら止める")
     a = ap.parse_args()
 
     year, month, ndays, sections = read_csv(a.csv)
@@ -282,7 +308,11 @@ def main():
         raise SystemExit(f"CSVにいない名前: {a.absent}")
     days = build_days(year, month, ndays, sections, names, a.absent)
     title = a.title if a.title is not None else f"{'・'.join(names)}の出勤日"   # --title "" で見出しは「〇月」だけ
-    page = render_html(year, month, ndays, days, names, title, a.lead, a.note, sections, a.absent, a.print_mode)
+    pm = None
+    if a.print_mode:
+        w_mm, h_mm = (float(x) for x in a.size.lower().replace("×", "x").split("x"))
+        pm = {"w_mm": w_mm, "h_mm": h_mm, "paper": a.paper}
+    page = render_html(year, month, ndays, days, names, title, a.lead, a.note, sections, a.absent, pm)
     pdf = str(Path(a.out).with_suffix(".pdf").resolve()) if a.print_mode else ""
 
     with tempfile.TemporaryDirectory() as tmp:
@@ -293,10 +323,10 @@ def main():
     res = json.loads(r.stdout.strip().splitlines()[-1])
     cells = res["cells"]
     if a.print_mode:
-        pt = res["fs"] / PRINT_PX_PER_IN * 72
-        print(f"印刷サイズ 10×8インチで、名前の文字は約 {pt:.1f}pt")
-        if pt < 10:
-            raise SystemExit("文字が 10pt より小さくなるので、印刷用には向きません")
+        pt = res["fs"] * (pm["w_mm"] / 25.4 * 72) / PRINT_W
+        print(f"印刷サイズ {pm['w_mm']:g}×{pm['h_mm']:g}mm で、名前の文字は約 {pt:.1f}pt")
+        if pt < a.min_pt:
+            raise SystemExit(f"文字が {a.min_pt:g}pt より小さくなります。サイズを大きくするかレイアウトを見直してください")
 
     # 描いた画像の各マスを、CSVと照合する
     people = {n: c for _, ps in sections for n, c in ps}
