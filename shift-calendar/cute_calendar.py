@@ -172,10 +172,11 @@ def render_html(year, month, ndays, days, names, title, lead, note, sections, ab
         cells.append('<div class="c empty"></div>')
         slots += 1
     rows = slots // 7
-    # 印刷用: その月ずっと休診の曜日(水曜など)の列は細くして、ほかの曜日を広くする
+    # 印刷用 --narrow-closed: その月ずっと休診の曜日(水曜など)の列は細くして、ほかの曜日を広くする
     always_closed = [all(days[d]["closed"] for d in range(1, ndays + 1)
                          if datetime.date(year, month, d).weekday() == i) for i in range(7)]
-    cols_css = " ".join("minmax(0,.4fr)" if c else "minmax(0,1fr)" for c in always_closed)
+    narrow = print_mode and print_mode.get("narrow_closed")
+    cols_css = " ".join("minmax(0,.4fr)" if c and narrow else "minmax(0,1fr)" for c in always_closed)
     head = "".join(f'<div class="{"sat" if i == 5 else "sun" if i == 6 else ""}">{w}</div>'
                    for i, w in enumerate(WD))
     if by_section:
@@ -322,6 +323,8 @@ def main():
     ap.add_argument("--size", default="254x203.2", help="印刷したときのカレンダーの大きさ(mm)。例: 195x138")
     ap.add_argument("--paper", choices=["fit", "a4"], default="fit",
                     help="fit=カレンダーと同じ大きさの紙 / a4=A4の紙の中央に置く")
+    ap.add_argument("--narrow-closed", action="store_true",
+                    help="印刷用で、その月ずっと休診の曜日(水曜など)の列を細くする")
     ap.add_argument("--min-pt", type=float, default=8, help="名前の文字がこれより小さくなるなら止める")
     a = ap.parse_args()
 
@@ -339,7 +342,7 @@ def main():
     pm = None
     if a.print_mode:
         w_mm, h_mm = (float(x) for x in a.size.lower().replace("×", "x").split("x"))
-        pm = {"w_mm": w_mm, "h_mm": h_mm, "paper": a.paper}
+        pm = {"w_mm": w_mm, "h_mm": h_mm, "paper": a.paper, "narrow_closed": a.narrow_closed}
     merges = []
     for m in a.merge:
         rng, label = m.split(":", 1)
