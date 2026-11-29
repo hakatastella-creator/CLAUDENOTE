@@ -25,6 +25,22 @@ from make_calendar import read_csv, holidays_around
 COLORS = ["#2f6f8f", "#d97a6c", "#3f8a6b", "#8a6bb8", "#c79a2e"]
 SECTION_COLORS = {"歯科医": "#2f6f8f", "衛生士": "#3f8a6b", "助手": "#d97a6c"}
 ABSENT_COLOR = "#e0663f"
+# 人数が多いカレンダー用のパステル配色
+PASTEL_SECTION_COLORS = {"歯科医": "#7d9de6", "衛生士": "#62c2a2", "助手": "#f2a0a8"}
+PASTEL_CSS = """
+body{background:#fff6f2}
+.clinic,h1 em{color:#e5869a}
+.cal{border:3px solid #fbe3e3;box-shadow:0 8px 28px rgba(229,134,154,.12)}
+.head div{color:#8a7f86} .head .sat{color:#6d8fe0} .head .sun{color:#ec7f92}
+.c{background:#fffdfb;box-shadow:inset 0 0 0 2px #f6ebe6}
+.c.sat .num{color:#6d8fe0} .c.sun .num{color:#ec7f92}
+.c.empty{background:transparent;box-shadow:none}
+.c.away{background:#fff0f3;box-shadow:inset 0 0 0 3px #f8bfcb}
+.absent{background:#f0849a}
+.line small{color:#f0849a}
+.c.closed{background:#f3eeeb;box-shadow:none} .c.closed .num{color:#c2b8b4} .off{color:#bdb2ad}
+.notes{color:#8a7f86}
+"""
 PART = {"A": "AM", "P": "PM", "フ": ""}
 WD = "月火水木金土日"
 
@@ -85,7 +101,7 @@ def render_html(year, month, ndays, days, names, title, lead, note, sections, ab
                                 f'<span class="nm"><b>{html.escape(n)}</b>{f"<small>{part}</small>" if part else ""}'
                                 f'{"・" if k < len(here) - 1 else ""}</span>'
                                 for k, (n, part) in enumerate(here))
-                            body += (f'<div class="line"><i style="background:{SECTION_COLORS.get(sec, "#8a6bb8")}">'
+                            body += (f'<div class="line"><i style="background:{PASTEL_SECTION_COLORS.get(sec, "#b49be0")}">'
                                      f'</i><span>{names_html}</span></div>')
                 else:
                     body += "".join(
@@ -105,7 +121,7 @@ def render_html(year, month, ndays, days, names, title, lead, note, sections, ab
                    for i, w in enumerate(WD))
     if by_section:
         secs = [s for s, ps in sections if any(n in names for n, _ in ps)]
-        legend = "".join(f'<span><span class="sw" style="background:{SECTION_COLORS.get(s, "#8a6bb8")}"></span>{s}</span>'
+        legend = "".join(f'<span><span class="sw" style="background:{PASTEL_SECTION_COLORS.get(s, "#b49be0")}"></span>{s}</span>'
                          for s in secs)
     else:
         legend = "".join(f'<span><span class="sw" style="background:{colors[n]}"></span>{html.escape(n)}</span>'
@@ -115,8 +131,8 @@ def render_html(year, month, ndays, days, names, title, lead, note, sections, ab
 
     legend += '<span><span class="sw" style="background:#e9e6e1"></span>休診日</span>'
     main = colors[names[0]]
-    cell_h = (215 if rows <= 5 else 185) if by_section else (118 if rows <= 5 else 100)
-    page_w = 1600 if by_section else 1080
+    cell_h = (255 if rows <= 5 else 215) if by_section else (118 if rows <= 5 else 100)
+    page_w = 1800 if by_section else 1080
     return f"""<!doctype html><html lang="ja"><head><meta charset="utf-8">
 <link href="https://fonts.googleapis.com/css2?family=Zen+Maru+Gothic:wght@500;700;900&display=swap" rel="stylesheet">
 <style>
@@ -142,16 +158,17 @@ h1 em{{font-style:normal;color:{main}}}
 .c.work .num{{font-size:30px;margin-bottom:2px}}
 .tag{{font-size:18px;font-weight:700;color:#fff;border-radius:999px;padding:1px 10px;white-space:nowrap;line-height:1.35}}
 .tag small{{font-size:14px;margin-left:4px;opacity:.95}}
-.line{{display:flex;align-items:flex-start;gap:7px;width:100%;padding:0 10px;font-size:19px;line-height:1.45;text-align:left}}
+.line{{display:flex;align-items:flex-start;gap:8px;width:100%;padding:0 12px;font-size:23px;line-height:1.45;text-align:left}}
 .line .nm{{white-space:nowrap;display:inline-block}}
-.line i{{flex:none;width:6px;align-self:stretch;border-radius:3px;margin:3px 0}}
+.line i{{flex:none;width:7px;align-self:stretch;border-radius:3px;margin:3px 0}}
 .line b{{font-weight:700;color:#333}}
-.line small{{font-size:14px;font-weight:700;color:#e0663f;margin-left:1px}}
+.line small{{font-size:16px;font-weight:700;color:#e0663f;margin-left:1px}}
 .c.work .line:first-of-type{{margin-top:2px}}
-.absent{{font-size:17px;font-weight:900;color:#fff;background:{ABSENT_COLOR};border-radius:8px;padding:1px 8px;line-height:1.4;white-space:nowrap}}
+.absent{{font-size:20px;font-weight:900;color:#fff;background:{ABSENT_COLOR};border-radius:8px;padding:1px 8px;line-height:1.4;white-space:nowrap}}
 .legend .absent{{font-size:22px;padding:3px 12px}}
 .c.away{{background:#fdeee8;box-shadow:inset 0 0 0 2px #f3b9a6}}
 .c.closed{{background:#e9e6e1}} .c.closed .num{{color:#aaa}}
+{PASTEL_CSS if by_section else ""}
 .off{{font-size:22px;color:#999;font-weight:700}}
 .legend{{display:flex;gap:36px;justify-content:center;margin-top:34px;font-size:26px;align-items:center}}
 .sw{{display:inline-block;width:34px;height:34px;border-radius:10px;vertical-align:middle;margin-right:10px}}
