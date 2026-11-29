@@ -172,6 +172,7 @@ def build(csv_path, out_path, only=None):
     ws.title = f"{month}月"
     ws["B2"].value = year
     ws["H2"].value = month
+    ws.row_dimensions[2].height = 64          # 月の数字(50pt)が上で切れないように
 
     first = datetime.date(year, month, 1)
     start = first - datetime.timedelta(days=first.weekday())
