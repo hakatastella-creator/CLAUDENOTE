@@ -45,7 +45,10 @@ h1{font-size:44px;margin-top:0;line-height:1}
 .c{height:auto;min-height:0;border-radius:14px;justify-content:center}
 .c.work{flex-direction:row;flex-wrap:wrap;align-content:flex-start;justify-content:flex-start;padding:5px 5px 4px;gap:1px 6px}
 .c.work .num{font-size:calc(var(--fs) * 1.15);margin:0 0 1px 5px}
-.c.work .absent{font-size:calc(var(--fs) * .78);align-self:center;padding:1px 8px}
+.c.work .absent,.c.work .event{font-size:calc(var(--fs) * .7);align-self:center;padding:0 5px;border-radius:6px}
+.c.work{column-gap:4px}
+.c.merged .num{font-size:34px}
+.c.merged .off.big{font-size:40px}
 .num{font-size:44px}
 .off{font-size:26px}
 .line{width:100%;font-size:var(--fs);line-height:1.22;padding:0 3px;gap:6px}
@@ -89,8 +92,14 @@ def build_days(year, month, ndays, sections, names, absent=None):
     return days
 
 
-def render_html(year, month, ndays, days, names, title, lead, note, sections, absent=None, print_mode=None):
-    """print_mode: None か {"w_mm", "h_mm", "paper"}"""
+def render_html(year, month, ndays, days, names, title, lead, note, sections, absent=None, print_mode=None,
+                merges=(), events=None):
+    """print_mode: None か {"w_mm", "h_mm", "paper"}
+    merges: [(開始日, 終了日, 表示名)] 同じ週の休診日をまとめて1マスにする(例: 年末休み)
+    events: {日: 予定名} 日付の横に小さく入れる(例: 忘年会)"""
+    events = events or {}
+    merge_at = {m[0]: m for m in merges}
+    merged = {d for a_, b_, _ in merges for d in range(a_, b_ + 1)}
     by_section = len(names) >= 5
     if by_section:
         sec_of = {n: s for s, ps in sections for n, _ in ps}
@@ -103,6 +112,15 @@ def render_html(year, month, ndays, days, names, title, lead, note, sections, ab
     cells = ['<div class="c empty"></div>'] * first.weekday()
     for d in range(1, ndays + 1):
         dt = datetime.date(year, month, d)
+        if d in merge_at:
+            a_, b_, label = merge_at[d]
+            ev = "".join(f'<span class="event">{html.escape(events[x])}</span>' for x in range(a_, b_ + 1) if x in events)
+            cells.append(f'<div class="c closed merged" style="grid-column:span {b_ - a_ + 1}" data-day="{a_}" '
+                         f'data-merge="{",".join(str(x) for x in range(a_, b_ + 1))}" data-on="[]" data-closed="1" data-absent="0">'
+                         f'<span class="num">{a_}〜{b_}</span>{ev}<span class="off big">{html.escape(label)}</span></div>')
+            continue
+        if d in merged:
+            continue
         cls = ["c"]
         if dt.weekday() == 5:
             cls.append("sat")
@@ -147,10 +165,13 @@ def render_html(year, month, ndays, days, names, title, lead, note, sections, ab
             body = f'<span class="absent">{html.escape(absent)}不在</span>'
         cells.append(f'<div class="{" ".join(cls)}"{style} data-day="{d}" '
                      f'data-on=\'{json.dumps(info["on"], ensure_ascii=False)}\' '
-                     f'data-closed="{int(info["closed"])}" data-absent="{int(info["absent"])}"><span class="num">{d}</span>{body}</div>')
-    while len(cells) % 7:
+                     f'data-closed="{int(info["closed"])}" data-absent="{int(info["absent"])}"><span class="num">{d}</span>'
+                     f'{f"<span class=event>{html.escape(events[d])}</span>" if d in events else ""}{body}</div>')
+    slots = len(cells) + sum(b_ - a_ for a_, b_, _ in merges)   # まとめたマスは幅の分だけ数える
+    while slots % 7:
         cells.append('<div class="c empty"></div>')
-    rows = len(cells) // 7
+        slots += 1
+    rows = slots // 7
     # 印刷用: その月ずっと休診の曜日(水曜など)の列は細くして、ほかの曜日を広くする
     always_closed = [all(days[d]["closed"] for d in range(1, ndays + 1)
                          if datetime.date(year, month, d).weekday() == i) for i in range(7)]
@@ -220,6 +241,9 @@ h1 em{{font-style:normal;color:{main}}}
 .legend .absent{{font-size:22px;padding:3px 12px}}
 .c.away{{background:#fdeee8;box-shadow:inset 0 0 0 2px #f3b9a6}}
 .c.closed{{background:#e9e6e1}} .c.closed .num{{color:#aaa}}
+.event{{font-size:17px;font-weight:900;color:#fff;background:#b48be0;border-radius:8px;padding:1px 8px;line-height:1.4;white-space:nowrap}}
+.c.merged{{flex-direction:column;gap:6px}}
+.c.merged .off.big{{font-size:34px;letter-spacing:.2em;color:#b9aaa4}}
 {PASTEL_CSS if by_section else ""}
 .off{{font-size:22px;color:#999;font-weight:700}}
 .legend{{display:flex;gap:36px;justify-content:center;margin-top:34px;font-size:26px;align-items:center}}
@@ -267,7 +291,8 @@ const { chromium } = require('playwright');
     const r = e.getBoundingClientRect();
     const over = [...e.children].some(k => { const q = k.getBoundingClientRect();
       return q.left < r.left - 1 || q.right > r.right + 1 || q.top < r.top - 1 || q.bottom > r.bottom + 1; });
-    return { day: +e.dataset.day, on: JSON.parse(e.dataset.on), closed: e.dataset.closed === '1',
+    return { day: +e.dataset.day, merge: (e.dataset.merge || '').split(',').filter(Boolean).map(Number),
+             on: JSON.parse(e.dataset.on), closed: e.dataset.closed === '1',
              absent: e.dataset.absent === '1', text: e.innerText, over };
   }));
   await p.screenshot({ path: out, fullPage: !fit });
@@ -289,6 +314,9 @@ def main():
     ap.add_argument("--lead", default="")
     ap.add_argument("--note", default="※予定は変更になる場合があります。")
     ap.add_argument("--absent", help="診療日にこの人がいない日に「〇〇不在」と入れる。例: 院長")
+    ap.add_argument("--merge", action="append", default=[],
+                    help="休診日をまとめて1マスに。例: 29-31:年末休み(同じ週の中だけ)")
+    ap.add_argument("--event", action="append", default=[], help="予定を入れる。例: 1:忘年会")
     ap.add_argument("--print", dest="print_mode", action="store_true",
                     help="印刷用。PNG と同じ名前の .pdf も作る")
     ap.add_argument("--size", default="254x203.2", help="印刷したときのカレンダーの大きさ(mm)。例: 195x138")
@@ -312,7 +340,21 @@ def main():
     if a.print_mode:
         w_mm, h_mm = (float(x) for x in a.size.lower().replace("×", "x").split("x"))
         pm = {"w_mm": w_mm, "h_mm": h_mm, "paper": a.paper}
-    page = render_html(year, month, ndays, days, names, title, a.lead, a.note, sections, a.absent, pm)
+    merges = []
+    for m in a.merge:
+        rng, label = m.split(":", 1)
+        st, en = (int(x) for x in rng.split("-"))
+        if not all(days[x]["closed"] for x in range(st, en + 1)):
+            raise SystemExit(f"{month}/{st}〜{en} に出勤者がいる日があるので、まとめられません")
+        if datetime.date(year, month, st).isocalendar()[1] != datetime.date(year, month, en).isocalendar()[1]:
+            raise SystemExit(f"{month}/{st}〜{en} は週をまたぐので、1マスにまとめられません")
+        merges.append((st, en, label))
+    events = {}
+    for e in a.event:
+        dd, label = e.split(":", 1)
+        events[int(dd)] = label
+    page = render_html(year, month, ndays, days, names, title, a.lead, a.note, sections, a.absent, pm,
+                       merges, events)
     pdf = str(Path(a.out).with_suffix(".pdf").resolve()) if a.print_mode else ""
 
     with tempfile.TemporaryDirectory() as tmp:
@@ -321,7 +363,10 @@ def main():
         r = subprocess.run(["node", f"{tmp}/shot.js", f"{tmp}/cal.html", str(Path(a.out).resolve()), pdf],
                            check=True, capture_output=True, text=True, timeout=120, cwd=tmp)
     res = json.loads(r.stdout.strip().splitlines()[-1])
-    cells = res["cells"]
+    cells = []
+    for c in res["cells"]:                     # まとめたマスは、中の各日に展開して照合する
+        for dd in (c["merge"] or [c["day"]]):
+            cells.append({**c, "day": dd})
     if a.print_mode:
         pt = res["fs"] * (pm["w_mm"] / 25.4 * 72) / PRINT_W
         print(f"印刷サイズ {pm['w_mm']:g}×{pm['h_mm']:g}mm で、名前の文字は約 {pt:.1f}pt")
@@ -346,6 +391,8 @@ def main():
         away = bool(a.absent) and not closed and people[a.absent][d - 1] == "休"
         if c["absent"] != away or (away and f"{a.absent}不在" not in c["text"]):
             errors.append(f"{month}/{d}: 「{a.absent}不在」の表示が違う")
+        if d in events and events[d] not in c["text"]:
+            errors.append(f"{month}/{d}: 予定「{events[d]}」が表示されていない")
         if c["over"]:
             errors.append(f"{month}/{d}: 文字がマスからはみ出している")
     if errors:
