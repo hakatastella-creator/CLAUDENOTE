@@ -2,10 +2,12 @@
 
 使い方:
     python3 cute_calendar.py <シフト表.csv> <出力.png> --names 阿比留,片山 [--title 受付シフト]
-        [--note "年末年始は…休診です。"]
+        [--note "年末年始は…休診です。"] [--absent 院長]
 
 - 1人なら出勤日のマスを色で塗る(患者さん向けの「院長診療日」と同じデザイン)
 - 複数人なら、マスの中に人ごとの色のラベルを並べる(AM/PM は小さく添える)
+- 人数が多いとき(5人以上)は、職種ごとの色のラベルで並べる
+- --absent 院長 で、診療日なのに院長がいない日に「院長不在」と目立つ印を付ける
 - 休診日(全員休み)はグレー
 - 画像は Playwright(Chromium)で描く。フォントは Google Fonts の Zen Maru Gothic
 """
@@ -21,22 +23,30 @@ from pathlib import Path
 from make_calendar import read_csv, holidays_around
 
 COLORS = ["#2f6f8f", "#d97a6c", "#3f8a6b", "#8a6bb8", "#c79a2e"]
+SECTION_COLORS = {"歯科医": "#2f6f8f", "衛生士": "#3f8a6b", "助手": "#d97a6c"}
+ABSENT_COLOR = "#e0663f"
 PART = {"A": "AM", "P": "PM", "フ": ""}
 WD = "月火水木金土日"
 
 
-def build_days(year, month, ndays, sections, names):
+def build_days(year, month, ndays, sections, names, absent=None):
     people = {n: c for _, ps in sections for n, c in ps}
     days = {}
     for d in range(1, ndays + 1):
         closed = all(c[d - 1] == "休" for _, ps in sections for _, c in ps)
         on = [(n, PART[people[n][d - 1]]) for n in names if people[n][d - 1] != "休"]
-        days[d] = {"closed": closed, "on": on}
+        away = bool(absent) and not closed and people[absent][d - 1] == "休"
+        days[d] = {"closed": closed, "on": on, "absent": away}
     return days
 
 
-def render_html(year, month, ndays, days, names, title, lead, note):
-    colors = {n: COLORS[i % len(COLORS)] for i, n in enumerate(names)}
+def render_html(year, month, ndays, days, names, title, lead, note, sections, absent=None):
+    by_section = len(names) >= 5
+    if by_section:
+        sec_of = {n: s for s, ps in sections for n, _ in ps}
+        colors = {n: SECTION_COLORS.get(sec_of[n], "#8a6bb8") for n in names}
+    else:
+        colors = {n: COLORS[i % len(COLORS)] for i, n in enumerate(names)}
     single = len(names) == 1
     hol = holidays_around(year)
     first = datetime.date(year, month, 1)
@@ -64,28 +74,45 @@ def render_html(year, month, ndays, days, names, title, lead, note):
                     body += f'<span class="part">{part}のみ</span>'
             else:
                 cls.append("work")
-                body = "".join(
-                    f'<span class="tag" style="background:{colors[n]}">{html.escape(n)}'
+                tag_cls = "tag sm" if by_section else "tag"
+                tags = "".join(
+                    f'<span class="{tag_cls}" style="background:{colors[n]}">{html.escape(n)}'
                     f'{f"<small>{part}</small>" if part else ""}</span>'
                     for n, part in info["on"])
+                if info["absent"]:
+                    cls.append("away")
+                    body = f'<span class="absent">{html.escape(absent)}不在</span>'
+                body += f'<div class="tags">{tags}</div>' if by_section else tags
+        elif info["absent"]:
+            cls += ["work", "away"]
+            body = f'<span class="absent">{html.escape(absent)}不在</span>'
         cells.append(f'<div class="{" ".join(cls)}"{style} data-day="{d}" '
                      f'data-on=\'{json.dumps(info["on"], ensure_ascii=False)}\' '
-                     f'data-closed="{int(info["closed"])}"><span class="num">{d}</span>{body}</div>')
+                     f'data-closed="{int(info["closed"])}" data-absent="{int(info["absent"])}"><span class="num">{d}</span>{body}</div>')
     while len(cells) % 7:
         cells.append('<div class="c empty"></div>')
     rows = len(cells) // 7
     head = "".join(f'<div class="{"sat" if i == 5 else "sun" if i == 6 else ""}">{w}</div>'
                    for i, w in enumerate(WD))
-    legend = "".join(f'<span><span class="sw" style="background:{colors[n]}"></span>{html.escape(n)}</span>'
-                     for n in names)
+    if by_section:
+        secs = [s for s, ps in sections if any(n in names for n, _ in ps)]
+        legend = "".join(f'<span><span class="sw" style="background:{SECTION_COLORS.get(s, "#8a6bb8")}"></span>{s}</span>'
+                         for s in secs)
+    else:
+        legend = "".join(f'<span><span class="sw" style="background:{colors[n]}"></span>{html.escape(n)}</span>'
+                         for n in names)
+    if absent:
+        legend += f'<span><span class="absent">{html.escape(absent)}不在</span></span>'
+
     legend += '<span><span class="sw" style="background:#e9e6e1"></span>休診日</span>'
     main = colors[names[0]]
+    cell_h = (205 if rows <= 5 else 175) if by_section else (118 if rows <= 5 else 100)
     return f"""<!doctype html><html lang="ja"><head><meta charset="utf-8">
 <link href="https://fonts.googleapis.com/css2?family=Zen+Maru+Gothic:wght@500;700;900&display=swap" rel="stylesheet">
 <style>
 *{{box-sizing:border-box;margin:0;padding:0}}
-body{{width:1080px;height:1350px;background:#f6f3ee;font-family:'Zen Maru Gothic',sans-serif;color:#3a3a3a}}
-.wrap{{padding:64px 64px 48px;height:100%;display:flex;flex-direction:column}}
+body{{width:1080px;min-height:1350px;background:#f6f3ee;font-family:'Zen Maru Gothic',sans-serif;color:#3a3a3a}}
+.wrap{{padding:64px 64px 48px;min-height:1350px;display:flex;flex-direction:column}}
 .clinic{{font-size:30px;font-weight:700;color:{main};letter-spacing:.08em}}
 h1{{font-size:64px;font-weight:900;margin-top:14px;line-height:1.25}}
 h1 em{{font-style:normal;color:{main}}}
@@ -94,7 +121,7 @@ h1 em{{font-style:normal;color:{main}}}
 .head,.grid{{display:grid;grid-template-columns:repeat(7,1fr);gap:10px}}
 .head div{{text-align:center;font-size:26px;font-weight:700;padding-bottom:12px;color:#666}}
 .head .sat{{color:#3d6fd1}} .head .sun{{color:#d9534f}}
-.c{{height:{118 if rows <= 5 else 100}px;border-radius:18px;background:#fbfaf8;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:5px}}
+.c{{height:{cell_h}px;border-radius:18px;background:#fbfaf8;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:5px}}
 .c.empty{{background:transparent}}
 .num{{font-size:36px;font-weight:700;line-height:1}}
 .c.sat .num{{color:#3d6fd1}} .c.sun .num{{color:#d9534f}}
@@ -105,11 +132,17 @@ h1 em{{font-style:normal;color:{main}}}
 .c.work .num{{font-size:30px;margin-bottom:2px}}
 .tag{{font-size:18px;font-weight:700;color:#fff;border-radius:999px;padding:1px 10px;white-space:nowrap;line-height:1.35}}
 .tag small{{font-size:14px;margin-left:4px;opacity:.95}}
+.tags{{display:flex;flex-wrap:wrap;justify-content:center;gap:3px 3px;padding:0 4px}}
+.tag.sm{{font-size:15px;padding:0 7px;line-height:1.45}}
+.tag.sm small{{font-size:12px;margin-left:2px}}
+.absent{{font-size:17px;font-weight:900;color:#fff;background:{ABSENT_COLOR};border-radius:8px;padding:1px 8px;line-height:1.4;white-space:nowrap}}
+.legend .absent{{font-size:22px;padding:3px 12px}}
+.c.away{{background:#fdeee8;box-shadow:inset 0 0 0 2px #f3b9a6}}
 .c.closed{{background:#e9e6e1}} .c.closed .num{{color:#aaa}}
 .off{{font-size:22px;color:#999;font-weight:700}}
 .legend{{display:flex;gap:36px;justify-content:center;margin-top:34px;font-size:26px;align-items:center}}
 .sw{{display:inline-block;width:34px;height:34px;border-radius:10px;vertical-align:middle;margin-right:10px}}
-.notes{{margin-top:auto;font-size:24px;line-height:1.7;color:#555;text-align:center}}
+.notes{{margin-top:auto;padding-top:28px;font-size:24px;line-height:1.7;color:#555;text-align:center}}
 </style></head><body><div class="wrap">
 <div class="clinic">博多ステラ歯科</div>
 <h1>{month}月の<em>{html.escape(title)}</em></h1>
@@ -134,9 +167,9 @@ const { chromium } = require('playwright');
     const over = [...e.children].some(k => { const q = k.getBoundingClientRect();
       return q.left < r.left - 1 || q.right > r.right + 1 || q.top < r.top - 1 || q.bottom > r.bottom + 1; });
     return { day: +e.dataset.day, on: JSON.parse(e.dataset.on), closed: e.dataset.closed === '1',
-             text: e.innerText, over };
+             absent: e.dataset.absent === '1', text: e.innerText, over };
   }));
-  await p.screenshot({ path: out });
+  await p.screenshot({ path: out, fullPage: true });
   console.log(JSON.stringify(cells));
   await b.close();
 })();
@@ -151,6 +184,7 @@ def main():
     ap.add_argument("--title", help="見出し(省略時は「〇〇の出勤日」)")
     ap.add_argument("--lead", default="")
     ap.add_argument("--note", default="※予定は変更になる場合があります。")
+    ap.add_argument("--absent", help="診療日にこの人がいない日に「〇〇不在」と入れる。例: 院長")
     a = ap.parse_args()
 
     year, month, ndays, sections = read_csv(a.csv)
@@ -159,9 +193,12 @@ def main():
     missing = [n for n in names if n not in known]
     if missing:
         raise SystemExit(f"CSVにいない名前: {'・'.join(missing)}")
-    days = build_days(year, month, ndays, sections, names)
+    names = [n for _, ps in sections for n, _ in ps if n in names]   # CSVの並び順にそろえる
+    if a.absent and a.absent not in known:
+        raise SystemExit(f"CSVにいない名前: {a.absent}")
+    days = build_days(year, month, ndays, sections, names, a.absent)
     title = a.title or f"{'・'.join(names)}の出勤日"
-    page = render_html(year, month, ndays, days, names, title, a.lead, a.note)
+    page = render_html(year, month, ndays, days, names, title, a.lead, a.note, sections, a.absent)
 
     with tempfile.TemporaryDirectory() as tmp:
         Path(tmp, "cal.html").write_text(page, encoding="utf-8")
@@ -185,6 +222,9 @@ def main():
             for n, part in exp:
                 if n not in c["text"] or (part and part not in c["text"]):
                     errors.append(f"{month}/{d}: 「{n}{part}」が表示されていない")
+        away = bool(a.absent) and not closed and people[a.absent][d - 1] == "休"
+        if c["absent"] != away or (away and f"{a.absent}不在" not in c["text"]):
+            errors.append(f"{month}/{d}: 「{a.absent}不在」の表示が違う")
         if c["over"]:
             errors.append(f"{month}/{d}: 文字がマスからはみ出している")
     if errors:
