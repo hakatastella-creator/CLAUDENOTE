@@ -74,15 +74,24 @@ def render_html(year, month, ndays, days, names, title, lead, note, sections, ab
                     body += f'<span class="part">{part}のみ</span>'
             else:
                 cls.append("work")
-                tag_cls = "tag sm" if by_section else "tag"
-                tags = "".join(
-                    f'<span class="{tag_cls}" style="background:{colors[n]}">{html.escape(n)}'
-                    f'{f"<small>{part}</small>" if part else ""}</span>'
-                    for n, part in info["on"])
                 if info["absent"]:
                     cls.append("away")
                     body = f'<span class="absent">{html.escape(absent)}不在</span>'
-                body += f'<div class="tags">{tags}</div>' if by_section else tags
+                if by_section:                 # 職種ごとに1行ずつ、名前を文字で並べる
+                    for sec, ps in sections:
+                        here = [(n, part) for n, part in info["on"] if n in {x for x, _ in ps}]
+                        if here:
+                            names_html = "".join(   # 名前の途中では改行しない(「・」の後で折り返す)
+                                f'<span class="nm"><b>{html.escape(n)}</b>{f"<small>{part}</small>" if part else ""}'
+                                f'{"・" if k < len(here) - 1 else ""}</span>'
+                                for k, (n, part) in enumerate(here))
+                            body += (f'<div class="line"><i style="background:{SECTION_COLORS.get(sec, "#8a6bb8")}">'
+                                     f'</i><span>{names_html}</span></div>')
+                else:
+                    body += "".join(
+                        f'<span class="tag" style="background:{colors[n]}">{html.escape(n)}'
+                        f'{f"<small>{part}</small>" if part else ""}</span>'
+                        for n, part in info["on"])
         elif info["absent"]:
             cls += ["work", "away"]
             body = f'<span class="absent">{html.escape(absent)}不在</span>'
@@ -106,12 +115,13 @@ def render_html(year, month, ndays, days, names, title, lead, note, sections, ab
 
     legend += '<span><span class="sw" style="background:#e9e6e1"></span>休診日</span>'
     main = colors[names[0]]
-    cell_h = (205 if rows <= 5 else 175) if by_section else (118 if rows <= 5 else 100)
+    cell_h = (215 if rows <= 5 else 185) if by_section else (118 if rows <= 5 else 100)
+    page_w = 1600 if by_section else 1080
     return f"""<!doctype html><html lang="ja"><head><meta charset="utf-8">
 <link href="https://fonts.googleapis.com/css2?family=Zen+Maru+Gothic:wght@500;700;900&display=swap" rel="stylesheet">
 <style>
 *{{box-sizing:border-box;margin:0;padding:0}}
-body{{width:1080px;min-height:1350px;background:#f6f3ee;font-family:'Zen Maru Gothic',sans-serif;color:#3a3a3a}}
+body{{width:{page_w}px;min-height:1350px;background:#f6f3ee;font-family:'Zen Maru Gothic',sans-serif;color:#3a3a3a}}
 .wrap{{padding:64px 64px 48px;min-height:1350px;display:flex;flex-direction:column}}
 .clinic{{font-size:30px;font-weight:700;color:{main};letter-spacing:.08em}}
 h1{{font-size:64px;font-weight:900;margin-top:14px;line-height:1.25}}
@@ -132,9 +142,12 @@ h1 em{{font-style:normal;color:{main}}}
 .c.work .num{{font-size:30px;margin-bottom:2px}}
 .tag{{font-size:18px;font-weight:700;color:#fff;border-radius:999px;padding:1px 10px;white-space:nowrap;line-height:1.35}}
 .tag small{{font-size:14px;margin-left:4px;opacity:.95}}
-.tags{{display:flex;flex-wrap:wrap;justify-content:center;gap:3px 3px;padding:0 4px}}
-.tag.sm{{font-size:15px;padding:0 7px;line-height:1.45}}
-.tag.sm small{{font-size:12px;margin-left:2px}}
+.line{{display:flex;align-items:flex-start;gap:7px;width:100%;padding:0 10px;font-size:19px;line-height:1.45;text-align:left}}
+.line .nm{{white-space:nowrap;display:inline-block}}
+.line i{{flex:none;width:6px;align-self:stretch;border-radius:3px;margin:3px 0}}
+.line b{{font-weight:700;color:#333}}
+.line small{{font-size:14px;font-weight:700;color:#e0663f;margin-left:1px}}
+.c.work .line:first-of-type{{margin-top:2px}}
 .absent{{font-size:17px;font-weight:900;color:#fff;background:{ABSENT_COLOR};border-radius:8px;padding:1px 8px;line-height:1.4;white-space:nowrap}}
 .legend .absent{{font-size:22px;padding:3px 12px}}
 .c.away{{background:#fdeee8;box-shadow:inset 0 0 0 2px #f3b9a6}}
@@ -143,7 +156,7 @@ h1 em{{font-style:normal;color:{main}}}
 .legend{{display:flex;gap:36px;justify-content:center;margin-top:34px;font-size:26px;align-items:center}}
 .sw{{display:inline-block;width:34px;height:34px;border-radius:10px;vertical-align:middle;margin-right:10px}}
 .notes{{margin-top:auto;padding-top:28px;font-size:24px;line-height:1.7;color:#555;text-align:center}}
-</style></head><body><div class="wrap">
+</style></head><body data-w="{page_w}"><div class="wrap">
 <div class="clinic">博多ステラ歯科</div>
 <h1>{month}月の<em>{html.escape(title)}</em></h1>
 {f'<p class="lead">{html.escape(lead)}</p>' if lead else ''}
@@ -160,6 +173,7 @@ const { chromium } = require('playwright');
   const b = await chromium.launch();
   const p = await b.newPage({ viewport: { width: 1080, height: 1350 } });
   await p.goto('file://' + src);
+  await p.setViewportSize({ width: +(await p.$eval('body', e => e.dataset.w)), height: 1350 });
   await p.evaluate(() => document.fonts.ready);
   await p.waitForTimeout(500);
   const cells = await p.$$eval('[data-day]', els => els.map(e => {
