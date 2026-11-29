@@ -9,6 +9,8 @@
 - 人数が多いとき(5人以上)は、職種ごとの色のラベルで並べる
 - --absent 院長 で、診療日なのに院長がいない日に「院長不在」と目立つ印を付ける
 - 休診日(全員休み)はグレー
+- --print で 10×8インチ(横)の印刷用に、紙いっぱいのレイアウトで PNG(300dpi) と PDF を作る。
+  名前の文字はマスに収まる範囲でできるだけ大きくし(最小 10pt)、実際の pt を表示する
 - 画像は Playwright(Chromium)で描く。フォントは Google Fonts の Zen Maru Gothic
 """
 import argparse
@@ -25,6 +27,35 @@ from make_calendar import read_csv, holidays_around
 COLORS = ["#2f6f8f", "#d97a6c", "#3f8a6b", "#8a6bb8", "#c79a2e"]
 SECTION_COLORS = {"歯科医": "#2f6f8f", "衛生士": "#3f8a6b", "助手": "#d97a6c"}
 ABSENT_COLOR = "#e0663f"
+# 印刷用(10×8インチ横)。1インチ = 150px で組み、2倍で書き出して 300dpi にする
+PRINT_W, PRINT_H, PRINT_PX_PER_IN = 1500, 1200, 150
+PRINT_CSS = """
+:root{--fs:30px}
+body{width:1500px;height:1200px;min-height:0;overflow:hidden}
+.wrap{padding:34px 36px 26px;min-height:0;height:1200px}
+.top{display:flex;align-items:baseline;gap:22px}
+.clinic{font-size:24px}
+h1{font-size:52px;margin-top:0;line-height:1}
+.cal{flex:1;display:flex;flex-direction:column;margin-top:16px;padding:14px 14px 14px;border-radius:22px}
+.head div{font-size:24px;padding-bottom:8px}
+.head,.grid{gap:8px;grid-template-columns:repeat(7,minmax(0,1fr))}
+.grid{flex:1;min-height:0;grid-auto-rows:minmax(0,1fr)}
+.cal{min-height:0}
+.c{height:auto;min-height:0;border-radius:14px;justify-content:center}
+.c.work{flex-direction:row;flex-wrap:wrap;align-content:flex-start;justify-content:flex-start;padding:8px 6px 6px;gap:2px 6px}
+.c.work .num{font-size:calc(var(--fs) * 1.25);margin:0 0 2px 6px}
+.c.work .absent{font-size:calc(var(--fs) * .78);align-self:center;padding:1px 8px}
+.num{font-size:44px}
+.off{font-size:26px}
+.line{width:100%;font-size:var(--fs);line-height:1.3;padding:0 4px;gap:7px}
+.line i{width:8px}
+.line small{font-size:calc(var(--fs) * .68)}
+.legend{margin-top:12px;font-size:24px;gap:30px}
+.legend .absent{font-size:22px}
+.sw{width:28px;height:28px}
+.notes{margin-top:0;padding-top:6px;font-size:22px;line-height:1.4}
+"""
+
 # 人数が多いカレンダー用のパステル配色
 PASTEL_SECTION_COLORS = {"歯科医": "#7d9de6", "衛生士": "#62c2a2", "助手": "#f2a0a8"}
 PASTEL_CSS = """
@@ -56,7 +87,7 @@ def build_days(year, month, ndays, sections, names, absent=None):
     return days
 
 
-def render_html(year, month, ndays, days, names, title, lead, note, sections, absent=None):
+def render_html(year, month, ndays, days, names, title, lead, note, sections, absent=None, print_mode=False):
     by_section = len(names) >= 5
     if by_section:
         sec_of = {n: s for s, ps in sections for n, _ in ps}
@@ -173,9 +204,10 @@ h1 em{{font-style:normal;color:{main}}}
 .legend{{display:flex;gap:36px;justify-content:center;margin-top:34px;font-size:26px;align-items:center}}
 .sw{{display:inline-block;width:34px;height:34px;border-radius:10px;vertical-align:middle;margin-right:10px}}
 .notes{{margin-top:auto;padding-top:28px;font-size:24px;line-height:1.7;color:#555;text-align:center}}
-</style></head><body data-w="{page_w}"><div class="wrap">
-<div class="clinic">博多ステラ歯科</div>
-<h1>{month}月{f'の<em>{html.escape(title)}</em>' if title else ''}</h1>
+{PRINT_CSS if print_mode else ""}
+</style></head><body data-w="{PRINT_W if print_mode else page_w}" data-fit="{int(print_mode)}"><div class="wrap">
+<div class="top"><div class="clinic">博多ステラ歯科</div>
+<h1>{month}月{f'の<em>{html.escape(title)}</em>' if title else ''}</h1></div>
 {f'<p class="lead">{html.escape(lead)}</p>' if lead else ''}
 <div class="cal"><div class="head">{head}</div><div class="grid">{''.join(cells)}</div></div>
 <div class="legend">{legend}</div>
@@ -186,13 +218,29 @@ h1 em{{font-style:normal;color:{main}}}
 SHOT_JS = r"""
 const { chromium } = require('playwright');
 (async () => {
-  const [src, out] = process.argv.slice(2);
+  const [src, out, pdf] = process.argv.slice(2);
   const b = await chromium.launch();
-  const p = await b.newPage({ viewport: { width: 1080, height: 1350 } });
+  const p = await b.newPage({ viewport: { width: 1080, height: 1350 }, deviceScaleFactor: pdf ? 2 : 1 });
   await p.goto('file://' + src);
-  await p.setViewportSize({ width: +(await p.$eval('body', e => e.dataset.w)), height: 1350 });
+  const fit = await p.$eval('body', e => e.dataset.fit === '1');
+  await p.setViewportSize({ width: +(await p.$eval('body', e => e.dataset.w)), height: fit ? 1200 : 1350 });
   await p.evaluate(() => document.fonts.ready);
   await p.waitForTimeout(500);
+  let fs = 0;
+  if (fit) {  // マスからはみ出さない一番大きい文字サイズを探す
+    fs = await p.evaluate(() => {
+      const H = document.body.getBoundingClientRect().height;
+      const over = () => [...document.querySelectorAll('.wrap *')].some(k => k.getBoundingClientRect().bottom > H + 1)
+        || [...document.querySelectorAll('[data-day]')].some(e => {
+        const r = e.getBoundingClientRect();
+        return [...e.querySelectorAll('*')].some(k => { const q = k.getBoundingClientRect();
+          return q.right > r.right + 1 || q.bottom > r.bottom + 1 || q.left < r.left - 1; });
+      });
+      let s = 40;
+      for (; s > 14; s -= 0.5) { document.documentElement.style.setProperty('--fs', s + 'px'); if (!over()) break; }
+      return s;
+    });
+  }
   const cells = await p.$$eval('[data-day]', els => els.map(e => {
     const r = e.getBoundingClientRect();
     const over = [...e.children].some(k => { const q = k.getBoundingClientRect();
@@ -200,8 +248,11 @@ const { chromium } = require('playwright');
     return { day: +e.dataset.day, on: JSON.parse(e.dataset.on), closed: e.dataset.closed === '1',
              absent: e.dataset.absent === '1', text: e.innerText, over };
   }));
-  await p.screenshot({ path: out, fullPage: true });
-  console.log(JSON.stringify(cells));
+  await p.screenshot({ path: out, fullPage: !fit });
+  if (pdf) await p.pdf({ path: pdf, width: '10in', height: '8in', printBackground: true,
+                         pageRanges: '1', scale: 960 / 1500,   // 1500px幅 → 10インチ(96px/in)
+                         margin: { top: 0, right: 0, bottom: 0, left: 0 } });
+  console.log(JSON.stringify({ cells, fs }));
   await b.close();
 })();
 """
@@ -216,6 +267,8 @@ def main():
     ap.add_argument("--lead", default="")
     ap.add_argument("--note", default="※予定は変更になる場合があります。")
     ap.add_argument("--absent", help="診療日にこの人がいない日に「〇〇不在」と入れる。例: 院長")
+    ap.add_argument("--print", dest="print_mode", action="store_true",
+                    help="10×8インチ(横)の印刷用。PNG(300dpi)と同じ名前の .pdf も作る")
     a = ap.parse_args()
 
     year, month, ndays, sections = read_csv(a.csv)
@@ -229,14 +282,21 @@ def main():
         raise SystemExit(f"CSVにいない名前: {a.absent}")
     days = build_days(year, month, ndays, sections, names, a.absent)
     title = a.title if a.title is not None else f"{'・'.join(names)}の出勤日"   # --title "" で見出しは「〇月」だけ
-    page = render_html(year, month, ndays, days, names, title, a.lead, a.note, sections, a.absent)
+    page = render_html(year, month, ndays, days, names, title, a.lead, a.note, sections, a.absent, a.print_mode)
+    pdf = str(Path(a.out).with_suffix(".pdf").resolve()) if a.print_mode else ""
 
     with tempfile.TemporaryDirectory() as tmp:
         Path(tmp, "cal.html").write_text(page, encoding="utf-8")
         Path(tmp, "shot.js").write_text(SHOT_JS, encoding="utf-8")
-        r = subprocess.run(["node", f"{tmp}/shot.js", f"{tmp}/cal.html", str(Path(a.out).resolve())],
+        r = subprocess.run(["node", f"{tmp}/shot.js", f"{tmp}/cal.html", str(Path(a.out).resolve()), pdf],
                            check=True, capture_output=True, text=True, timeout=120, cwd=tmp)
-    cells = json.loads(r.stdout.strip().splitlines()[-1])
+    res = json.loads(r.stdout.strip().splitlines()[-1])
+    cells = res["cells"]
+    if a.print_mode:
+        pt = res["fs"] / PRINT_PX_PER_IN * 72
+        print(f"印刷サイズ 10×8インチで、名前の文字は約 {pt:.1f}pt")
+        if pt < 10:
+            raise SystemExit("文字が 10pt より小さくなるので、印刷用には向きません")
 
     # 描いた画像の各マスを、CSVと照合する
     people = {n: c for _, ps in sections for n, c in ps}
@@ -262,6 +322,8 @@ def main():
         raise SystemExit("照合エラー:\n" + "\n".join(errors))
     print(f"照合OK: {len(names)}人 × {ndays}日、食い違い0件")
     print(f"画像: {a.out}")
+    if pdf:
+        print(f"PDF: {pdf}")
 
 
 if __name__ == "__main__":
