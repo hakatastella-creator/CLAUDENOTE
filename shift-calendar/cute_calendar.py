@@ -175,7 +175,7 @@ h1 em{{font-style:normal;color:{main}}}
 .notes{{margin-top:auto;padding-top:28px;font-size:24px;line-height:1.7;color:#555;text-align:center}}
 </style></head><body data-w="{page_w}"><div class="wrap">
 <div class="clinic">博多ステラ歯科</div>
-<h1>{month}月の<em>{html.escape(title)}</em></h1>
+<h1>{month}月{f'の<em>{html.escape(title)}</em>' if title else ''}</h1>
 {f'<p class="lead">{html.escape(lead)}</p>' if lead else ''}
 <div class="cal"><div class="head">{head}</div><div class="grid">{''.join(cells)}</div></div>
 <div class="legend">{legend}</div>
@@ -228,7 +228,7 @@ def main():
     if a.absent and a.absent not in known:
         raise SystemExit(f"CSVにいない名前: {a.absent}")
     days = build_days(year, month, ndays, sections, names, a.absent)
-    title = a.title or f"{'・'.join(names)}の出勤日"
+    title = a.title if a.title is not None else f"{'・'.join(names)}の出勤日"   # --title "" で見出しは「〇月」だけ
     page = render_html(year, month, ndays, days, names, title, a.lead, a.note, sections, a.absent)
 
     with tempfile.TemporaryDirectory() as tmp:
